@@ -71,8 +71,11 @@ underscores, then run an apps-only deployment (commit message with `[deploy azur
 | `PG-REPORT-MAILBOX`, `PG-SECURITY-EMAIL`, `PG-ALERT-FROM` | Reported-mail mailbox, analyst alert address, alert sender |
 | `PS-SMTP-HOST`, … | Password Station e-mail / SMS (see deploy/README.md) |
 
-They override the same keys in `portal-secrets` (and are copied into it at install). Adding a secret
-needs **Set** in your Key Vault access policy.
+They override the same keys in `portal-secrets` and are never copied into it. To switch a setting
+off, **disable** its secret (don't delete it). Adding a secret needs **Set** in your Key Vault access policy.
+
+PhishGuard's report mailbox (`PG-REPORT-MAILBOX`) must be a **separate** mailbox from the protected
+ones: everything arriving there is treated as a user report, not scanned as incoming mail.
 
 ## Removing it
 
