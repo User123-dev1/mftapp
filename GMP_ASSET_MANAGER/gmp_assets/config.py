@@ -22,6 +22,9 @@ class Settings:
     # they are configured to send a substitute. These are all treated as GS.
     gs1_separators: Tuple[str, ...] = ("\x1d", "<GS>", "{GS}", "|", "~")
     site_name: str = field(default_factory=lambda: os.environ.get("GMP_SITE_NAME", "GMP Site"))
+    # Default label stock and printer resolution (e.g. Brady i3300 = 300 dpi, 2 x 1 in labels)
+    label_size: str = field(default_factory=lambda: os.environ.get("GMP_LABEL_SIZE", "2x1"))
+    label_dpi: int = field(default_factory=lambda: _env_int("GMP_LABEL_DPI", 300))
     # Address people use to reach the system; used for links in e-mails
     base_url: str = field(default_factory=lambda: os.environ.get("GMP_BASE_URL", "http://127.0.0.1:8000"))
     # E-mail notifications (Office 365: smtp.office365.com, port 587, STARTTLS). Unset host = e-mail disabled.

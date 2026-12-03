@@ -231,6 +231,11 @@ def _pw(sig: Optional[Signature]) -> Optional[str]:
 # Application factory
 # ----------------------------------------------------------------------------
 
+def _pdf(body: bytes, filename: str) -> Response:
+    safe = "".join(ch if ch.isalnum() or ch in "-_." else "_" for ch in filename)
+    return Response(body, media_type="application/pdf", headers={"Content-Disposition": f'inline; filename="{safe}"'})
+
+
 def create_app(settings: Optional[Settings] = None) -> FastAPI:
     settings = settings or Settings()
     service = GMPAssetService(Database(settings.db_path), settings)
@@ -396,8 +401,14 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
         return service.load_standard_departments(user)
 
     @app.get("/api/locations/{code}/label.svg")
-    def location_label(code: str, user: dict = Depends(current_user)):
-        return Response(service.location_label_svg(user, code), media_type="image/svg+xml")
+    def location_label(code: str, size: Optional[str] = None, dpi: Optional[int] = None,
+                       user: dict = Depends(current_user)):
+        return Response(service.location_label_svg(user, code, size, dpi), media_type="image/svg+xml")
+
+    @app.get("/api/locations/{code}/label.pdf")
+    def location_label_pdf(code: str, size: Optional[str] = None, dpi: Optional[int] = None,
+                           user: dict = Depends(current_user)):
+        return _pdf(service.location_label_pdf(user, code, size, dpi), f"location-{code}.pdf")
 
     # -- Scanning ------------------------------------------------------------
     @app.post("/api/scan")
@@ -414,6 +425,21 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
     def create_asset(body: AssetIn, user: dict = Depends(current_user)):
         return service.create_asset(user, body.model_dump())
 
+    # Labels for several assets (declared before /api/assets/{tag} so the names aren't read as tags)
+    @app.get("/api/assets/labels.pdf")
+    def assets_labels_pdf(tags: str, size: Optional[str] = None, dpi: Optional[int] = None,
+                          user: dict = Depends(current_user)):
+        tag_list = [t.strip() for t in tags.split(",") if t.strip()][:500]
+        return _pdf(service.asset_labels_pdf(user, tag_list, size, dpi), "asset-labels.pdf")
+
+    @app.get("/api/assets/labels.csv")
+    def assets_labels_csv(tags: Optional[str] = None, status: Optional[str] = None, location: Optional[str] = None,
+                          q: Optional[str] = None, user: dict = Depends(current_user)):
+        tag_list = [t.strip() for t in tags.split(",") if t.strip()] if tags else None
+        body = service.labels_csv(user, tag_list, status=status, location=location, search=q)
+        return Response("\ufeff" + body, media_type="text/csv; charset=utf-8",   # BOM: Excel opens it as UTF-8
+                        headers={"Content-Disposition": 'attachment; filename="asset-labels.csv"'})
+
     @app.get("/api/assets/{tag}")
     def get_asset(tag: str, user: dict = Depends(current_user)):
         return service.get_asset(user, tag)
@@ -427,8 +453,20 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
         return service.fitness(user, tag)
 
     @app.get("/api/assets/{tag}/label.svg")
-    def asset_label(tag: str, user: dict = Depends(current_user)):
-        return Response(service.asset_label_svg(user, tag), media_type="image/svg+xml")
+    def asset_label(tag: str, size: Optional[str] = None, dpi: Optional[int] = None,
+                    user: dict = Depends(current_user)):
+        return Response(service.asset_label_svg(user, tag, size, dpi), media_type="image/svg+xml")
+
+    @app.get("/api/assets/{tag}/label.pdf")
+    def asset_label_pdf(tag: str, size: Optional[str] = None, dpi: Optional[int] = None,
+                        user: dict = Depends(current_user)):
+        return _pdf(service.asset_labels_pdf(user, [tag], size, dpi), f"{tag}-label.pdf")
+
+    @app.get("/api/labels/options")
+    def label_options(user: dict = Depends(current_user)):
+        from . import labels as label_mod
+        return {"sizes": list(label_mod.LABEL_SIZES), "dpi": list(label_mod.PRINTER_DPI),
+                "default_size": service.settings.label_size, "default_dpi": service.settings.label_dpi}
 
     @app.post("/api/assets/{tag}/move")
     def move(tag: str, body: MoveIn, user: dict = Depends(current_user)):

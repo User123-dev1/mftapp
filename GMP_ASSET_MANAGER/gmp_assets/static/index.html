@@ -58,6 +58,7 @@ a.link { color: var(--accent); cursor: pointer; text-decoration: underline; }
 .sigbox { border: 2px solid var(--accent); border-radius: 8px; padding: 10px; margin-top: 12px; }
 video { width: 100%; max-height: 300px; background: #000; border-radius: 8px; }
 .label-img { background: #fff; padding: 6px; border-radius: 6px; max-width: 100%; }
+.label-img svg { width: 100%; max-width: 380px; height: auto; }
 .hidden { display: none !important; }
 </style>
 </head>
@@ -448,7 +449,9 @@ VIEWS.assets = async (c) => {
   const assets = await api("GET", "/api/assets" + (qs ? "?" + qs : ""));
   c.innerHTML = `<div class="panel">
     <div class="row" style="justify-content:space-between"><h2 style="margin:0">Asset register ${filter.location ? "- " + esc(filter.location) : ""}</h2>
-      ${can("asset.create") ? `<button class="btn" id="newAsset">+ Add new asset</button>` : ""}</div>
+      <div class="row">${assets.length ? `<button class="btn secondary" id="bulkLabels" title="One PDF page per asset in this list">Labels (PDF)</button>
+        <button class="btn secondary" id="labelCsv" title="Label data for Loftware, NiceLabel, BarTender or Brady Workstation">Export label data (CSV)</button>` : ""}
+      ${can("asset.create") ? `<button class="btn" id="newAsset">+ Add new asset</button>` : ""}</div></div>
     <div class="row" style="margin:10px 0"><input id="q" placeholder="Search ID, description, serial, model" style="max-width:360px" value="${esc(filter.q || "")}">
       <select id="st" style="width:auto"><option value="">All statuses</option>${Object.entries(STATUS_LABEL).map(([s, [l]]) => `<option value="${s}" ${filter.status === s ? "selected" : ""}>${l}</option>`).join("")}</select></div>
     <div class="tbl"><table><tr><th>Asset ID</th><th>Description</th><th>Location</th><th>Status</th><th>Next PM</th><th>Cal due</th><th>Fit for use</th></tr>
@@ -464,6 +467,15 @@ VIEWS.assets = async (c) => {
   $("#q").onkeydown = (e) => { if (e.key === "Enter") reload(); };
   $("#st").onchange = reload;
   const nb = $("#newAsset"); if (nb) nb.onclick = newAssetForm;
+  const tags = assets.map(a => a.asset_tag);
+  const bl = $("#bulkLabels");
+  if (bl) bl.onclick = () => {
+    if (tags.length > 500) return toast("More than 500 assets in this list - filter it first", 6000);
+    const q = new URLSearchParams({ tags: tags.join(","), ...Object.fromEntries(Object.entries(labelPrefs()).filter(([, v]) => v)) });
+    fetchFile(`/api/assets/labels.pdf?${q}`, "asset-labels.pdf", true);
+  };
+  const lc = $("#labelCsv");
+  if (lc) lc.onclick = () => fetchFile(`/api/assets/labels.csv${qs ? "?" + qs : ""}`, "asset-labels.csv", false);
 };
 
 async function newAssetForm(prefill = {}) {
@@ -506,17 +518,63 @@ function dialog(html) {
   return bg;
 }
 
+// ---- Barcode labels: sized for the label stock and printer resolution (remembered per browser) ----
+const LABEL_PREF_KEY = "gmp_label";
+function labelPrefs() { try { return JSON.parse(localStorage.getItem(LABEL_PREF_KEY)) || {}; } catch (_) { return {}; } }
+function labelQuery(prefs = labelPrefs()) {
+  const q = new URLSearchParams(Object.entries(prefs).filter(([, v]) => v)).toString();
+  return q ? "?" + q : "";
+}
 async function labelSvg(tag) {
-  return api("GET", `/api/assets/${encodeURIComponent(tag)}/label.svg`);
+  return api("GET", `/api/assets/${encodeURIComponent(tag)}/label.svg${labelQuery()}`);
 }
 
-function printSvg(svg, title) {
-  const w = window.open("", "_blank", "width=480,height=360");
-  w.document.write(`<!doctype html><html><head><title>${esc(title)}</title><style>
-    @page { margin: 4mm; } body { margin: 0; display: flex; justify-content: center; } svg { width: 90mm; height: auto; }
-    </style></head><body>${svg}</body></html>`);
-  w.document.close(); w.focus();
-  setTimeout(() => w.print(), 250);
+// Fetch with the session token, then open (PDF viewer -> print at actual size) or save the file.
+async function fetchFile(url, filename, open) {
+  const w = open ? window.open("", "_blank") : null;   // opened during the click so pop-up blockers allow it
+  try {
+    const blob = await (await api("GET", url, undefined, true)).blob();
+    const href = URL.createObjectURL(blob);
+    if (w) w.location.href = href;
+    else { const a = document.createElement("a"); a.href = href; a.download = filename; document.body.appendChild(a); a.click(); a.remove(); }
+    setTimeout(() => URL.revokeObjectURL(href), 120000);
+  } catch (e) { if (w) w.close(); toast(e.message, 6000); }
+}
+
+// kind: "assets" or "locations"
+async function labelDialog(kind, id) {
+  const opts = await api("GET", "/api/labels/options");
+  const prefs = { size: opts.default_size, dpi: opts.default_dpi, ...labelPrefs() };
+  const base = `/api/${kind}/${encodeURIComponent(id)}/label`;
+  const bg = dialog(`<h2>Barcode label - ${esc(id)}</h2>
+    <div class="row">
+      <div><label>Label size (inches, W x H)</label><select id="lblSize">${opts.sizes.map(s => `<option ${s === prefs.size ? "selected" : ""}>${s}</option>`).join("")}</select></div>
+      <div><label>Printer resolution</label><select id="lblDpi">${opts.dpi.map(d => `<option value="${d}" ${+d === +prefs.dpi ? "selected" : ""}>${d} dpi</option>`).join("")}</select></div></div>
+    <div class="label-img" id="lblPreview" style="text-align:center;margin:12px 0;min-height:60px"></div>
+    <p class="muted" style="font-size:12px;max-width:460px">Print the PDF at <b>Actual size / 100%</b> (not "Fit to page"), and choose the same
+      label size in the printer's settings. Brady i3300 = 300 dpi.</p>
+    <div class="row" style="justify-content:flex-end">
+      <button class="btn secondary" data-close>Close</button>
+      <button class="btn secondary" data-svg>Download SVG</button>
+      <button class="btn secondary" data-pdf>Download PDF</button>
+      <button class="btn" data-print>Print (PDF)</button></div>`);
+  const current = () => ({ size: $("#lblSize", bg).value, dpi: $("#lblDpi", bg).value });
+  const preview = async () => {
+    const p = current();
+    try { localStorage.setItem(LABEL_PREF_KEY, JSON.stringify(p)); } catch (_) { /* private mode */ }
+    try {
+      const svg = await api("GET", base + ".svg" + labelQuery(p));
+      $("#lblPreview", bg).innerHTML = svg;
+      const el = $("#lblPreview svg", bg);
+      if (el) { el.style.width = "100%"; el.style.maxWidth = "420px"; el.style.height = "auto"; }   // on screen only
+    } catch (e) { $("#lblPreview", bg).innerHTML = `<p class="muted">${esc(e.message)}</p>`; }
+  };
+  $("#lblSize", bg).onchange = preview; $("#lblDpi", bg).onchange = preview;
+  $("[data-close]", bg).onclick = () => bg.remove();
+  $("[data-print]", bg).onclick = () => fetchFile(base + ".pdf" + labelQuery(current()), `${id}-label.pdf`, true);
+  $("[data-pdf]", bg).onclick = () => fetchFile(base + ".pdf" + labelQuery(current()), `${id}-label.pdf`, false);
+  $("[data-svg]", bg).onclick = () => fetchFile(base + ".svg" + labelQuery(current()), `${id}-label.svg`, false);
+  preview();
 }
 
 async function assetCreatedDialog(a) {
@@ -528,7 +586,7 @@ async function assetCreatedDialog(a) {
       <button class="btn secondary" data-pm>Add PM / trigger</button>
       <button class="btn secondary" data-open>Open asset</button>
       <button class="btn" data-print>Print barcode label</button></div>`);
-  $("[data-print]", bg).onclick = () => printSvg(svg, a.asset_tag);
+  $("[data-print]", bg).onclick = () => labelDialog("assets", a.asset_tag);
   $("[data-open]", bg).onclick = () => { bg.remove(); openAsset(a.asset_tag); };
   const pmBtn = $("[data-pm]", bg);
   if (can("maintenance.plan")) pmBtn.onclick = () => { bg.remove(); openAsset(a.asset_tag).then(() => pmScheduleForm(a.asset_tag)); };
@@ -603,7 +661,7 @@ async function openAsset(tag) {
   <div class="panel"><h2>Status / qualification signatures</h2>${sigList(a.signatures) || `<span class="muted">None</span>`}</div>`;
   $("#back").onclick = () => openTab("assets");
   $("#auditLink").onclick = () => { state.auditFilter = { entity_type: "asset", entity_id: a.asset_tag }; openTab("audit"); };
-  $("#printLabel").onclick = () => printSvg(svg, a.asset_tag);
+  $("#printLabel").onclick = () => labelDialog("assets", a.asset_tag);
   for (const b of c.querySelectorAll("[data-act]")) b.onclick = () => ASSET_ACTIONS[b.dataset.act](a);
   for (const b of c.querySelectorAll("[data-toggle-sch]")) b.onclick = () => toggleSchedule(+b.dataset.toggleSch, b.dataset.active === "1", a.asset_tag);
   wireWoButtons(c, () => openAsset(a.asset_tag));
@@ -1104,10 +1162,7 @@ VIEWS.admin = async (c) => {
     ${select("area_class", "Area classification", ["", "Site", "Grade A", "Grade B", "Grade C", "Grade D", "CNC", "Warehouse", "Laboratory", "Office"])}`, async (d) => {
     await api("POST", "/api/locations", { ...d, area_class: d.area_class || null }); toast("Location created"); openTab("admin");
   });
-  for (const a of c.querySelectorAll("[data-loc]")) a.onclick = async () => {
-    const blob = await (await api("GET", `/api/locations/${encodeURIComponent(a.dataset.loc)}/label.svg`, undefined, true)).blob();
-    const w = window.open(""); w.document.write(`<img src="${URL.createObjectURL(blob)}" onload="print()">`);
-  };
+  for (const a of c.querySelectorAll("[data-loc]")) a.onclick = () => labelDialog("locations", a.dataset.loc);
 };
 
 // ---- Boot ----------------------------------------------------------------------

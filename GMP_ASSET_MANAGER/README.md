@@ -164,7 +164,28 @@ How a scan resolves:
 
 A malformed scan, such as one with a bad check digit, is rejected. It is never matched to the wrong record.
 
-**Labels**: `GET /api/assets/{tag}/label.svg` and `/api/locations/{code}/label.svg` produce Code 128 labels. The encoder (`barcode.code128_svg`) also supports GS1-128. Its output was checked against an independent decoder (zxing-cpp).
+**Labels** (v1.4) are laid out for real label stock in **printer dots**, so every bar is a whole number of
+dots and nothing is rescaled by the browser or the printer driver (rescaling is what makes small labels
+fuzzy). Defaults: **2 x 1 in at 300 dpi** (e.g. Brady i3300); also 2.25x1.25, 3x1, 3x2, 4x2 in at 203/300/600 dpi,
+chosen in the label dialog and remembered per browser. The tag prints at 10 pt bold with up to three 6.5 pt
+lines (description, calibration due, location, company - whatever fits). Bars narrower than ~6.5 mil are
+refused with a message instead of printing an unscannable code.
+
+| Output | Endpoint |
+|---|---|
+| Exact-size PDF (best for printing) | `GET /api/assets/{tag}/label.pdf?size=2x1&dpi=300`, `/api/locations/{code}/label.pdf` |
+| Batch PDF, one page per label | `GET /api/assets/labels.pdf?tags=A,B,C` (max 500) |
+| SVG with physical size | `GET /api/assets/{tag}/label.svg?size=...&dpi=...` |
+| Label data for label software | `GET /api/assets/labels.csv` (same filters as the register: `status`, `location`, `q`, or `tags`) |
+
+**Printing on a Brady i3300:** in the printer driver's preferences pick the 2 x 1 in label (or the stock you
+load) and 300 dpi; open the PDF and print at **Actual size / 100%**, not "Fit". For Loftware, NiceLabel,
+BarTender or Brady Workstation, design the label there and import the CSV as its data source
+(columns: asset_tag, description, location_code, location_name, department, status, calibration_required,
+calibration_due_on, pm_due_on, manufacturer, model, serial_number, gtin, company, site).
+
+The encoder (`barcode.code128_values`) also supports GS1-128. Printed output is checked against an
+independent decoder (zxing-cpp) in `tests/test_labels.py`.
 
 **Move mode**: scan a location barcode, then scan assets. Each move is recorded in the audit trail.
 
@@ -188,7 +209,7 @@ A malformed scan, such as one with a bad check digit, is rejected. It is never m
 Company details are set in the UI. Environment variables:
 `GMP_DB_PATH`, `GMP_ADMIN_USERNAME`, `GMP_ADMIN_PASSWORD`, `GMP_SESSION_IDLE_MINUTES` (15),
 `GMP_MAX_FAILED_LOGINS` (5), `GMP_PASSWORD_MAX_AGE_DAYS` (90), `GMP_PASSWORD_MIN_LENGTH` (10),
-`GMP_PBKDF2_ITERATIONS` (310000), `GMP_SITE_NAME`.
+`GMP_PBKDF2_ITERATIONS` (310000), `GMP_SITE_NAME`, `GMP_LABEL_SIZE` (2x1), `GMP_LABEL_DPI` (300).
 
 For production, run behind TLS, for example `run_server.py --ssl-keyfile ... --ssl-certfile ...` or behind a reverse proxy.
 

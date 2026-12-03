@@ -25,10 +25,10 @@ import re
 import secrets
 import sqlite3
 from datetime import date, datetime, timedelta
-from typing import Any, Dict, Iterable, List, Optional
+from typing import Any, Dict, Iterable, List, Optional, Sequence
 
-from . import audit, clock, notifications
-from .barcode import code128_svg, is_valid_gs1_number, parse_barcode
+from . import audit, clock, labels, notifications
+from .barcode import is_valid_gs1_number, parse_barcode
 from .config import Settings
 from .db import Database
 from .security import (
@@ -937,25 +937,77 @@ class GMPAssetService:
                          (clock.now_iso(), user["username"], (raw or "")[:200], result["match_type"], entity_id))
         return result
 
-    def asset_label_svg(self, user: dict, tag: str) -> str:
-        self.require(user, "asset.view")
-        with self.db.read() as conn:
-            asset = self._asset(conn, tag)
-        company = self.get_company()
-        lines = [asset["description"][:48]]
-        if company:
-            lines.append(f"{company['name']} - {company['site_name']}"[:48])
+    # Labels -------------------------------------------------------------------------------
+
+    def _asset_label_lines(self, asset: dict, company: Optional[dict]) -> List[str]:
+        """Info lines under the barcode, most important first (small labels show only the first ones)."""
+        lines = [asset["description"]]
         if asset["calibration_required"]:
             lines.append(f"Cal due: {asset['calibration_due_on'] or 'NOT CALIBRATED'}")
-        return code128_svg(asset["asset_tag"], extra_lines=lines)
+        if asset.get("location_code"):
+            lines.append(f"Location: {asset['location_code']}")
+        if company:
+            lines.append(f"{company['name']} - {company['site_name']}")
+        return lines
 
-    def location_label_svg(self, user: dict, code: str) -> str:
+    def label_layouts(self, user: dict, tags: Sequence[str], size: Optional[str], dpi: Optional[int]):
+        self.require(user, "asset.view")
+        company = self.get_company()
+        out = []
+        with self.db.read() as conn:
+            for tag in tags:
+                asset = self._asset(conn, tag)
+                try:
+                    out.append(labels.layout_label(asset["asset_tag"], self._asset_label_lines(asset, company),
+                                                   size=size or self.settings.label_size,
+                                                   dpi=int(dpi or self.settings.label_dpi)))
+                except ValueError as exc:
+                    raise ValidationFailed(str(exc))
+        return out
+
+    def asset_label_svg(self, user: dict, tag: str, size: Optional[str] = None, dpi: Optional[int] = None) -> str:
+        return labels.to_svg(self.label_layouts(user, [tag], size, dpi)[0])
+
+    def asset_labels_pdf(self, user: dict, tags: Sequence[str], size: Optional[str] = None,
+                         dpi: Optional[int] = None) -> bytes:
+        return labels.to_pdf(self.label_layouts(user, tags, size, dpi), title="Asset labels")
+
+    def location_label_layout(self, user: dict, code: str, size: Optional[str] = None, dpi: Optional[int] = None):
         self.require(user, "asset.view")
         with self.db.read() as conn:
             loc = conn.execute("SELECT * FROM locations WHERE code = ?", ((code or "").upper(),)).fetchone()
         if loc is None:
             raise NotFound(f"Location {code} not found")
-        return code128_svg(loc["code"], extra_lines=[f"LOCATION: {loc['name'][:40]}"])
+        try:
+            return labels.layout_label(loc["code"], [f"LOCATION: {loc['name']}"], size=size or self.settings.label_size,
+                                       dpi=int(dpi or self.settings.label_dpi))
+        except ValueError as exc:
+            raise ValidationFailed(str(exc))
+
+    def location_label_svg(self, user: dict, code: str, size: Optional[str] = None, dpi: Optional[int] = None) -> str:
+        return labels.to_svg(self.location_label_layout(user, code, size, dpi))
+
+    def location_label_pdf(self, user: dict, code: str, size: Optional[str] = None, dpi: Optional[int] = None) -> bytes:
+        return labels.to_pdf([self.location_label_layout(user, code, size, dpi)], title=f"Location {code}")
+
+    LABEL_CSV_FIELDS = ["asset_tag", "description", "location_code", "location_name", "department", "status",
+                        "calibration_required", "calibration_due_on", "pm_due_on", "manufacturer", "model",
+                        "serial_number", "gtin", "company", "site"]
+
+    def labels_csv(self, user: dict, tags: Optional[Sequence[str]] = None, **filters) -> str:
+        """Label data for label-design software (Loftware, NiceLabel, BarTender, Brady Workstation)."""
+        assets = self.list_assets(user, **filters)
+        if tags:
+            wanted = {t.upper() for t in tags}
+            assets = [a for a in assets if a["asset_tag"].upper() in wanted]
+        company = self.get_company() or {}
+        buf = io.StringIO()
+        w = csv.DictWriter(buf, fieldnames=self.LABEL_CSV_FIELDS, extrasaction="ignore", lineterminator="\r\n")
+        w.writeheader()
+        for a in assets:
+            w.writerow({**a, "calibration_required": "yes" if a.get("calibration_required") else "no",
+                        "company": company.get("name", ""), "site": company.get("site_name", "")})
+        return buf.getvalue()
 
     # ------------------------------------------------------------------
     # Calibration
