@@ -75,8 +75,11 @@ def test_full_release_and_scan_paths(api):
     moved = api.ok("op1", "post", "/api/assets/BAL-0001/move", json={"location_code": "WH-Q"})
     assert moved["location_code"] == "WH-Q"
 
+    # Labels carry only the asset number; the details stay in the live record the QR code links to.
     svg = api.ok("op1", "get", "/api/assets/BAL-0001/label.svg")
-    assert svg.startswith("<svg") and "Cal due: 2027-04-12" in svg
+    assert svg.startswith("<svg") and "BAL-0001" in svg and "Cal due" not in svg and "WH-Q" not in svg
+    scan = api.ok("op1", "post", "/api/scan", json={"data": "HTTPS://GMP.EXAMPLE/A/BAL-0001"})
+    assert scan["match_type"] == "asset" and scan["asset"]["asset_tag"] == "BAL-0001"
 
 
 def test_out_of_tolerance_quarantines_and_opens_deviation(api):

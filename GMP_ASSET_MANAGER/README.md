@@ -164,16 +164,21 @@ How a scan resolves:
 
 A malformed scan, such as one with a bad check digit, is rejected. It is never matched to the wrong record.
 
-**Labels** (v1.4) are laid out for real label stock in **printer dots**, so every bar is a whole number of
-dots and nothing is rescaled by the browser or the printer driver (rescaling is what makes small labels
-fuzzy). Defaults: **2 x 1 in at 300 dpi** (e.g. Brady i3300); also 2.25x1.25, 3x1, 3x2, 4x2 in at 203/300/600 dpi,
-chosen in the label dialog and remembered per browser. The tag prints at 10 pt bold with up to three 6.5 pt
-lines (description, calibration due, location, company - whatever fits). Bars narrower than ~6.5 mil are
-refused with a message instead of printing an unscannable code.
+**Labels** (v1.5) carry **only the asset number** - printed, and encoded in the code. Two code types:
+
+- **QR code (default)** - readable by **phone cameras** as well as scanners. It holds a short link to the
+  asset (`<GMP_BASE_URL>/A/ABZ-000001`): scanning it with a phone opens the asset's **live** record after
+  sign-in, so the details are never stale on a label. Scanned inside the app it finds the asset directly.
+- **Code 128 barcode** - for handheld scanners only (most phone cameras can't read it).
+
+Labels are laid out in **printer dots** (every bar or QR square is a whole number of dots), so nothing is
+rescaled by the browser or driver. Defaults: **QR, 2 x 1 in, 300 dpi** (e.g. Brady i3300; QR squares are
+8 dots / ~0.7 mm). Also 2.25x1.25, 3x1, 3x2, 4x2 in at 203/300/600 dpi, chosen in the label dialog and
+remembered per browser. Codes too small to scan reliably are refused with a message.
 
 | Output | Endpoint |
 |---|---|
-| Exact-size PDF (best for printing) | `GET /api/assets/{tag}/label.pdf?size=2x1&dpi=300`, `/api/locations/{code}/label.pdf` |
+| Exact-size PDF (best for printing) | `GET /api/assets/{tag}/label.pdf?style=qr&size=2x1&dpi=300`, `/api/locations/{code}/label.pdf` |
 | Batch PDF, one page per label | `GET /api/assets/labels.pdf?tags=A,B,C` (max 500) |
 | SVG with physical size | `GET /api/assets/{tag}/label.svg?size=...&dpi=...` |
 | Label data for label software | `GET /api/assets/labels.csv` (same filters as the register: `status`, `location`, `q`, or `tags`) |
@@ -209,7 +214,7 @@ independent decoder (zxing-cpp) in `tests/test_labels.py`.
 Company details are set in the UI. Environment variables:
 `GMP_DB_PATH`, `GMP_ADMIN_USERNAME`, `GMP_ADMIN_PASSWORD`, `GMP_SESSION_IDLE_MINUTES` (15),
 `GMP_MAX_FAILED_LOGINS` (5), `GMP_PASSWORD_MAX_AGE_DAYS` (90), `GMP_PASSWORD_MIN_LENGTH` (10),
-`GMP_PBKDF2_ITERATIONS` (310000), `GMP_SITE_NAME`, `GMP_LABEL_SIZE` (2x1), `GMP_LABEL_DPI` (300).
+`GMP_PBKDF2_ITERATIONS` (310000), `GMP_SITE_NAME`, `GMP_LABEL_SIZE` (2x1), `GMP_LABEL_DPI` (300), `GMP_LABEL_STYLE` (qr or code128; default qr).
 
 For production, run behind TLS, for example `run_server.py --ssl-keyfile ... --ssl-certfile ...` or behind a reverse proxy.
 

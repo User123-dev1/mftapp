@@ -902,6 +902,9 @@ class GMPAssetService:
 
     def scan(self, user: dict, raw: str) -> dict:
         self.require(user, "asset.view")
+        link = self._ASSET_LINK.match((raw or "").strip())
+        if link:                     # QR label: a link to the asset -> treat as the asset number
+            raw = link.group(1)
         parsed = parse_barcode(raw, self.settings.gs1_separators)
         result: Dict[str, Any] = {"parsed": parsed.to_dict(), "match_type": "unknown"}
         entity_id = None
@@ -938,57 +941,70 @@ class GMPAssetService:
         return result
 
     # Labels -------------------------------------------------------------------------------
+    # Labels carry only the asset number (in the code and printed beside it). A QR code holds a short
+    # link to the asset's live record, so a phone camera opens the current details after sign-in -
+    # details printed or encoded on the label itself would go stale.
 
-    def _asset_label_lines(self, asset: dict, company: Optional[dict]) -> List[str]:
-        """Info lines under the barcode, most important first (small labels show only the first ones)."""
-        lines = [asset["description"]]
-        if asset["calibration_required"]:
-            lines.append(f"Cal due: {asset['calibration_due_on'] or 'NOT CALIBRATED'}")
-        if asset.get("location_code"):
-            lines.append(f"Location: {asset['location_code']}")
-        if company:
-            lines.append(f"{company['name']} - {company['site_name']}")
-        return lines
+    LABEL_STYLES = ("qr", "code128")
+    _ASSET_LINK = re.compile(r"^https?://[^/\s]+/a/([A-Za-z0-9][A-Za-z0-9._-]{0,63})/?$", re.I)
 
-    def label_layouts(self, user: dict, tags: Sequence[str], size: Optional[str], dpi: Optional[int]):
+    def asset_link(self, tag: str) -> str:
+        base = self.settings.base_url.rstrip("/")
+        if re.fullmatch(r"https?://[A-Za-z0-9.:-]+", base):
+            base = base.upper()      # all upper case: the QR code can use its compact alphanumeric mode
+        return f"{base}/A/{tag.upper()}"
+
+    def _label_args(self, size, dpi, style):
+        style = (style or self.settings.label_style or "qr").lower()
+        if style not in self.LABEL_STYLES:
+            raise ValidationFailed(f"Label style must be one of: {', '.join(self.LABEL_STYLES)}")
+        return size or self.settings.label_size, int(dpi or self.settings.label_dpi), style
+
+    def label_layouts(self, user: dict, tags: Sequence[str], size: Optional[str], dpi: Optional[int],
+                      style: Optional[str] = None):
         self.require(user, "asset.view")
-        company = self.get_company()
+        size, dpi, style = self._label_args(size, dpi, style)
         out = []
         with self.db.read() as conn:
             for tag in tags:
-                asset = self._asset(conn, tag)
+                code = self._asset(conn, tag)["asset_tag"]
                 try:
-                    out.append(labels.layout_label(asset["asset_tag"], self._asset_label_lines(asset, company),
-                                                   size=size or self.settings.label_size,
-                                                   dpi=int(dpi or self.settings.label_dpi)))
+                    out.append(labels.layout_qr_label(self.asset_link(code), code, size=size, dpi=dpi) if style == "qr"
+                               else labels.layout_label(code, [], size=size, dpi=dpi))
                 except ValueError as exc:
                     raise ValidationFailed(str(exc))
         return out
 
-    def asset_label_svg(self, user: dict, tag: str, size: Optional[str] = None, dpi: Optional[int] = None) -> str:
-        return labels.to_svg(self.label_layouts(user, [tag], size, dpi)[0])
+    def asset_label_svg(self, user: dict, tag: str, size: Optional[str] = None, dpi: Optional[int] = None,
+                        style: Optional[str] = None) -> str:
+        return labels.to_svg(self.label_layouts(user, [tag], size, dpi, style)[0])
 
     def asset_labels_pdf(self, user: dict, tags: Sequence[str], size: Optional[str] = None,
-                         dpi: Optional[int] = None) -> bytes:
-        return labels.to_pdf(self.label_layouts(user, tags, size, dpi), title="Asset labels")
+                         dpi: Optional[int] = None, style: Optional[str] = None) -> bytes:
+        return labels.to_pdf(self.label_layouts(user, tags, size, dpi, style), title="Asset labels")
 
-    def location_label_layout(self, user: dict, code: str, size: Optional[str] = None, dpi: Optional[int] = None):
+    def location_label_layout(self, user: dict, code: str, size: Optional[str] = None, dpi: Optional[int] = None,
+                              style: Optional[str] = None):
         self.require(user, "asset.view")
+        size, dpi, style = self._label_args(size, dpi, style)
         with self.db.read() as conn:
             loc = conn.execute("SELECT * FROM locations WHERE code = ?", ((code or "").upper(),)).fetchone()
         if loc is None:
             raise NotFound(f"Location {code} not found")
         try:
-            return labels.layout_label(loc["code"], [f"LOCATION: {loc['name']}"], size=size or self.settings.label_size,
-                                       dpi=int(dpi or self.settings.label_dpi))
+            # Location codes are scanned inside the app (e.g. when moving an asset), so the code is the content.
+            return (labels.layout_qr_label(loc["code"], loc["code"], size=size, dpi=dpi) if style == "qr"
+                    else labels.layout_label(loc["code"], [f"LOCATION: {loc['name']}"], size=size, dpi=dpi))
         except ValueError as exc:
             raise ValidationFailed(str(exc))
 
-    def location_label_svg(self, user: dict, code: str, size: Optional[str] = None, dpi: Optional[int] = None) -> str:
-        return labels.to_svg(self.location_label_layout(user, code, size, dpi))
+    def location_label_svg(self, user: dict, code: str, size: Optional[str] = None, dpi: Optional[int] = None,
+                           style: Optional[str] = None) -> str:
+        return labels.to_svg(self.location_label_layout(user, code, size, dpi, style))
 
-    def location_label_pdf(self, user: dict, code: str, size: Optional[str] = None, dpi: Optional[int] = None) -> bytes:
-        return labels.to_pdf([self.location_label_layout(user, code, size, dpi)], title=f"Location {code}")
+    def location_label_pdf(self, user: dict, code: str, size: Optional[str] = None, dpi: Optional[int] = None,
+                           style: Optional[str] = None) -> bytes:
+        return labels.to_pdf([self.location_label_layout(user, code, size, dpi, style)], title=f"Location {code}")
 
     LABEL_CSV_FIELDS = ["asset_tag", "description", "location_code", "location_name", "department", "status",
                         "calibration_required", "calibration_due_on", "pm_due_on", "manufacturer", "model",

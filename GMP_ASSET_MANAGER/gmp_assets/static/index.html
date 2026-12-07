@@ -22,6 +22,16 @@ header h1 { font-size: 17px; margin: 0; flex: 1; }
 nav { display: flex; gap: 4px; padding: 8px 16px; flex-wrap: wrap; background: var(--panel); border-bottom: 1px solid var(--line); }
 nav button { background: none; border: 0; padding: 8px 12px; border-radius: 6px; color: var(--muted); cursor: pointer; font-size: 14px; }
 nav button.active { background: var(--accent); color: #fff; }
+/* Phones (e.g. after scanning a label's QR code): compact header, one scrolling row of tabs */
+@media (max-width: 640px) {
+  header { padding: 8px 12px; gap: 6px 10px; }
+  header h1 { flex-basis: 100%; font-size: 16px; }
+  #companyName { display: block; font-size: 13px; }
+  #who { font-size: 12px; flex: 1; }
+  nav { flex-wrap: nowrap; overflow-x: auto; padding: 6px 8px; }
+  nav button { white-space: nowrap; padding: 7px 10px; }
+  main { padding: 10px; }
+}
 main { padding: 16px; max-width: 1150px; margin: 0 auto; }
 .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 16px; margin-bottom: 16px; }
 h2 { font-size: 16px; margin: 0 0 12px; }
@@ -119,7 +129,7 @@ video { width: 100%; max-height: 300px; background: #000; border-radius: 8px; }
 
 <div id="appView" class="hidden">
   <header>
-    <h1>GMP Asset Manager <span class="pill" title="Application version">v1.3</span> <span id="companyName" class="muted" style="font-weight:400"></span></h1>
+    <h1>GMP Asset Manager <span class="pill" id="appVersion" title="Application version"></span> <span id="companyName" class="muted" style="font-weight:400"></span></h1>
     <span id="who" class="muted"></span>
     <button class="btn secondary" id="logoutBtn">Sign out</button>
   </header>
@@ -544,21 +554,24 @@ async function fetchFile(url, filename, open) {
 // kind: "assets" or "locations"
 async function labelDialog(kind, id) {
   const opts = await api("GET", "/api/labels/options");
-  const prefs = { size: opts.default_size, dpi: opts.default_dpi, ...labelPrefs() };
+  const prefs = { style: opts.default_style, size: opts.default_size, dpi: opts.default_dpi, ...labelPrefs() };
+  const STYLE_NAMES = { qr: "QR code - phone cameras and scanners", code128: "Barcode (Code 128) - handheld scanners only" };
   const base = `/api/${kind}/${encodeURIComponent(id)}/label`;
   const bg = dialog(`<h2>Barcode label - ${esc(id)}</h2>
     <div class="row">
+      <div><label>Code type</label><select id="lblStyle">${opts.styles.map(s => `<option value="${s}" ${s === prefs.style ? "selected" : ""}>${STYLE_NAMES[s] || s}</option>`).join("")}</select></div>
       <div><label>Label size (inches, W x H)</label><select id="lblSize">${opts.sizes.map(s => `<option ${s === prefs.size ? "selected" : ""}>${s}</option>`).join("")}</select></div>
       <div><label>Printer resolution</label><select id="lblDpi">${opts.dpi.map(d => `<option value="${d}" ${+d === +prefs.dpi ? "selected" : ""}>${d} dpi</option>`).join("")}</select></div></div>
     <div class="label-img" id="lblPreview" style="text-align:center;margin:12px 0;min-height:60px"></div>
     <p class="muted" style="font-size:12px;max-width:460px">Print the PDF at <b>Actual size / 100%</b> (not "Fit to page"), and choose the same
-      label size in the printer's settings. Brady i3300 = 300 dpi.</p>
+      label size in the printer's settings. Brady i3300 = 300 dpi. A QR code opens this asset's record when scanned
+      with a phone camera (after signing in).</p>
     <div class="row" style="justify-content:flex-end">
       <button class="btn secondary" data-close>Close</button>
       <button class="btn secondary" data-svg>Download SVG</button>
       <button class="btn secondary" data-pdf>Download PDF</button>
       <button class="btn" data-print>Print (PDF)</button></div>`);
-  const current = () => ({ size: $("#lblSize", bg).value, dpi: $("#lblDpi", bg).value });
+  const current = () => ({ style: $("#lblStyle", bg).value, size: $("#lblSize", bg).value, dpi: $("#lblDpi", bg).value });
   const preview = async () => {
     const p = current();
     try { localStorage.setItem(LABEL_PREF_KEY, JSON.stringify(p)); } catch (_) { /* private mode */ }
@@ -569,7 +582,7 @@ async function labelDialog(kind, id) {
       if (el) { el.style.width = "100%"; el.style.maxWidth = "420px"; el.style.height = "auto"; }   // on screen only
     } catch (e) { $("#lblPreview", bg).innerHTML = `<p class="muted">${esc(e.message)}</p>`; }
   };
-  $("#lblSize", bg).onchange = preview; $("#lblDpi", bg).onchange = preview;
+  $("#lblSize", bg).onchange = preview; $("#lblDpi", bg).onchange = preview; $("#lblStyle", bg).onchange = preview;
   $("[data-close]", bg).onclick = () => bg.remove();
   $("[data-print]", bg).onclick = () => fetchFile(base + ".pdf" + labelQuery(current()), `${id}-label.pdf`, true);
   $("[data-pdf]", bg).onclick = () => fetchFile(base + ".pdf" + labelQuery(current()), `${id}-label.pdf`, false);
@@ -1196,8 +1209,16 @@ function setCompanyHeader() {
   $("#companyName").textContent = state.company ? `- ${state.company.name}, ${state.company.site_name}` : "";
 }
 
+// A label's QR code opens /#asset=TAG; keep it through the sign-in and open the asset afterwards.
+const linkMatch = location.hash.match(/^#asset=([A-Za-z0-9._-]{1,64})$/);
+if (linkMatch) {
+  try { sessionStorage.setItem("gmp_open_asset", decodeURIComponent(linkMatch[1]).toUpperCase()); } catch (_) { /* private mode */ }
+  history.replaceState(null, "", location.pathname);
+}
+
 async function boot() {
   try {
+    api("GET", "/api/health").then(h => { $("#appVersion").textContent = "v" + h.version; }).catch(() => {});
     const pub = await api("GET", "/api/company/public");
     $("#loginCompany").textContent = pub.configured ? `${pub.name} - ${pub.site_name}` : "";
   } catch (_) { /* server unreachable: the login attempt will report it */ }
@@ -1212,6 +1233,9 @@ async function boot() {
   try { const t = await api("GET", "/api/my-tasks"); state.taskCount = t.approvals.length + t.work_orders.length; } catch (_) { state.taskCount = 0; }
   state.tab = state.tab || (state.taskCount ? "mytasks" : can("asset.create") || can("maintenance.plan") || can("user.manage") ? "assets" : "scan");
   show("app"); openTab(state.tab);
+  let linked = null;
+  try { linked = sessionStorage.getItem("gmp_open_asset"); sessionStorage.removeItem("gmp_open_asset"); } catch (_) { /* private mode */ }
+  if (linked) openAsset(linked).catch(e => toast(`Asset ${linked}: ${e.message}`, 6000));
 }
 boot();
 </script>

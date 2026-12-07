@@ -5,12 +5,13 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+import re
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import List, Optional
 
 from fastapi import Body, Depends, FastAPI, Header, Request
-from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, Response
+from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, RedirectResponse, Response
 from pydantic import BaseModel, Field
 
 from . import __version__
@@ -290,6 +291,15 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
         # never cache the UI, so a server update is picked up on the next page load
         return FileResponse(STATIC_DIR / "index.html", headers={"Cache-Control": "no-store"})
 
+    # Link printed in a label's QR code: open the app on that asset (sign-in happens in the app).
+    @app.get("/A/{tag}", include_in_schema=False)
+    @app.get("/a/{tag}", include_in_schema=False)
+    def asset_link(tag: str):
+        from urllib.parse import quote
+        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}", tag):
+            return PlainTextResponse("Not a valid asset number", status_code=404)
+        return RedirectResponse("/#asset=" + quote(tag.upper()), status_code=302, headers={"Cache-Control": "no-store"})
+
     @app.get("/api/health")
     def health():
         return {"status": "ok", "version": __version__}
@@ -401,14 +411,14 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
         return service.load_standard_departments(user)
 
     @app.get("/api/locations/{code}/label.svg")
-    def location_label(code: str, size: Optional[str] = None, dpi: Optional[int] = None,
+    def location_label(code: str, size: Optional[str] = None, dpi: Optional[int] = None, style: Optional[str] = None,
                        user: dict = Depends(current_user)):
-        return Response(service.location_label_svg(user, code, size, dpi), media_type="image/svg+xml")
+        return Response(service.location_label_svg(user, code, size, dpi, style), media_type="image/svg+xml")
 
     @app.get("/api/locations/{code}/label.pdf")
-    def location_label_pdf(code: str, size: Optional[str] = None, dpi: Optional[int] = None,
+    def location_label_pdf(code: str, size: Optional[str] = None, dpi: Optional[int] = None, style: Optional[str] = None,
                            user: dict = Depends(current_user)):
-        return _pdf(service.location_label_pdf(user, code, size, dpi), f"location-{code}.pdf")
+        return _pdf(service.location_label_pdf(user, code, size, dpi, style), f"location-{code}.pdf")
 
     # -- Scanning ------------------------------------------------------------
     @app.post("/api/scan")
@@ -428,9 +438,9 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
     # Labels for several assets (declared before /api/assets/{tag} so the names aren't read as tags)
     @app.get("/api/assets/labels.pdf")
     def assets_labels_pdf(tags: str, size: Optional[str] = None, dpi: Optional[int] = None,
-                          user: dict = Depends(current_user)):
+                          style: Optional[str] = None, user: dict = Depends(current_user)):
         tag_list = [t.strip() for t in tags.split(",") if t.strip()][:500]
-        return _pdf(service.asset_labels_pdf(user, tag_list, size, dpi), "asset-labels.pdf")
+        return _pdf(service.asset_labels_pdf(user, tag_list, size, dpi, style), "asset-labels.pdf")
 
     @app.get("/api/assets/labels.csv")
     def assets_labels_csv(tags: Optional[str] = None, status: Optional[str] = None, location: Optional[str] = None,
@@ -453,19 +463,20 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
         return service.fitness(user, tag)
 
     @app.get("/api/assets/{tag}/label.svg")
-    def asset_label(tag: str, size: Optional[str] = None, dpi: Optional[int] = None,
+    def asset_label(tag: str, size: Optional[str] = None, dpi: Optional[int] = None, style: Optional[str] = None,
                     user: dict = Depends(current_user)):
-        return Response(service.asset_label_svg(user, tag, size, dpi), media_type="image/svg+xml")
+        return Response(service.asset_label_svg(user, tag, size, dpi, style), media_type="image/svg+xml")
 
     @app.get("/api/assets/{tag}/label.pdf")
-    def asset_label_pdf(tag: str, size: Optional[str] = None, dpi: Optional[int] = None,
+    def asset_label_pdf(tag: str, size: Optional[str] = None, dpi: Optional[int] = None, style: Optional[str] = None,
                         user: dict = Depends(current_user)):
-        return _pdf(service.asset_labels_pdf(user, [tag], size, dpi), f"{tag}-label.pdf")
+        return _pdf(service.asset_labels_pdf(user, [tag], size, dpi, style), f"{tag}-label.pdf")
 
     @app.get("/api/labels/options")
     def label_options(user: dict = Depends(current_user)):
         from . import labels as label_mod
         return {"sizes": list(label_mod.LABEL_SIZES), "dpi": list(label_mod.PRINTER_DPI),
+                "styles": list(service.LABEL_STYLES), "default_style": service.settings.label_style,
                 "default_size": service.settings.label_size, "default_dpi": service.settings.label_dpi}
 
     @app.post("/api/assets/{tag}/move")

@@ -50,7 +50,7 @@ def test_asset_ids_generated_and_prefix_change(api):
     assert api.ok("tech1", "get", "/api/assets/ACME-000001")["asset_tag"] == "ACME-000001"  # never renumbered
 
     svg = api.ok("tech1", "get", "/api/assets/ACME-000001/label.svg")
-    assert "ACME-000001" in svg and "Acme Biologics" in svg
+    assert "ACME-000001" in svg and "Acme Biologics" not in svg   # number only (details are in the record)
 
 
 # ---- Active / inactive ---------------------------------------------------------

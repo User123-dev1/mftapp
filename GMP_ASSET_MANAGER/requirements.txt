@@ -1,6 +1,8 @@
 fastapi>=0.110
 uvicorn[standard]>=0.27
 pydantic>=2.5
+# QR codes on labels (pure Python, no dependencies)
+segno>=1.6
 # Optional: serial / COM-port scanner bridge
 pyserial>=3.5
 # Tests

@@ -5,6 +5,9 @@ barcode module is a whole number of dots - nothing is rescaled by the browser or
 which is what makes bars fuzzy and text unreadable on small labels. Two outputs:
 
 * SVG with physical size (width="2in"), for on-screen preview and browser printing,
+Two label styles: a QR code (readable by phone cameras; holds a link to the asset's live record) with the
+number beside it, or a Code 128 barcode (handheld scanners) with the number underneath.
+
 * PDF of exactly the label size (vector, built-in Helvetica), which prints at true size from any
   PC and can hold one page per label for batch printing.
 
@@ -91,6 +94,8 @@ class LabelLayout:
     bar_height: float = 0
     module_dots: int = 0
     lines: List[TextLine] = field(default_factory=list)
+    rects: List[Tuple[float, float, float, float]] = field(default_factory=list)   # (x, y, w, h) in dots: QR modules
+    qr_version: Optional[int] = None
 
     @property
     def width(self) -> float:
@@ -159,11 +164,78 @@ def layout_label(code: str, info_lines: Sequence[str] = (), *, size: Optional[st
     return lay
 
 
+def _fit_text(lay: LabelLayout, text: str, cx: float, baseline: float, max_pt: float, min_pt: float,
+              avail_w: float, bold: bool = True) -> float:
+    """Largest font size (max_pt..min_pt) at which the text fits; condensed below min_pt. Returns size in dots."""
+    D = lay.dpi
+    size = max_pt / 72 * D
+    while size > min_pt / 72 * D and text_width(text, size, bold) > avail_w:
+        size -= 0.25 / 72 * D
+    natural = text_width(text, size, bold)
+    lay.lines.append(TextLine(text, cx, baseline, size, bold, avail_w if natural > avail_w else None))
+    return size
+
+
+def layout_qr_label(payload: str, text: str, *, size: Optional[str] = None, dpi: int = DEFAULT_DPI) -> LabelLayout:
+    """QR code (whole-dot modules, 4-module quiet zone) with `text` in large bold type beside or under it."""
+    import segno   # pure-Python QR encoder (ISO/IEC 18004)
+    if dpi not in PRINTER_DPI:
+        raise ValueError(f"Printer resolution must be one of {PRINTER_DPI} dpi")
+    w_in, h_in = parse_size(size)
+    lay = LabelLayout(w_in, h_in, dpi)
+    W, H, D = lay.width, lay.height, dpi
+    qr = segno.make(payload, error="m", boost_error=True, micro=False)
+    n = len(qr.matrix)
+    lay.qr_version = qr.version
+    side_by_side = w_in >= 1.3 * h_in
+    margin = round(0.05 * D)
+    box = (H - 2 * margin) if side_by_side else min(W - 2 * margin, 0.62 * H)
+    # Quiet zone: 4 modules, part of which may be the label's own blank margin.
+    module = int((box + 2 * margin) // (n + 8))
+    module = min(module, round(0.04 * D * max(1.0, min(h_in, w_in / 2))))      # don't go absurdly large
+    min_dots = max(2, -(-int(0.0095 * D * 1000) // 1000))                       # ~10 mil for phone cameras
+    if module < min_dots:
+        raise ValueError(f"The QR code doesn't fit a {w_in:g} x {h_in:g} in label at {dpi} dpi "
+                         f"(squares would be {module / D * 1000:.1f} mil). Use a larger label.")
+    lay.module_dots = module
+    size_dots = n * module
+    if side_by_side:
+        x0 = max(4 * module - margin, 0) + margin
+        y0 = int((H - size_dots) // 2)
+    else:
+        x0 = int((W - size_dots) // 2)
+        y0 = max(4 * module - margin, 0) + margin
+    for row_i, row in enumerate(qr.matrix):
+        col = 0
+        while col < n:
+            if row[col]:
+                start = col
+                while col < n and row[col]:
+                    col += 1
+                lay.rects.append((x0 + start * module, y0 + row_i * module, (col - start) * module, module))
+            else:
+                col += 1
+    scale = max(1.0, min(h_in, w_in / 2.0))
+    if side_by_side:
+        left = x0 + size_dots + 4 * module
+        avail = W - margin - left
+        size_ = 18 * scale
+        cx = left + avail / 2
+        fs = _fit_text(lay, text, cx, 0, size_, 8 * scale, avail)
+        lay.lines[-1].baseline = H / 2 + fs * 0.36          # vertically centred (cap height ~0.72 em)
+    else:
+        top = y0 + size_dots + 3 * module
+        fs = _fit_text(lay, text, W / 2, 0, 16 * scale, 8 * scale, W - 2 * margin)
+        lay.lines[-1].baseline = min(H - margin, top + (H - margin - top) / 2 + fs * 0.36)
+    return lay
+
+
 # ---------------------------------------------------------------------------- SVG
 
 def to_svg(lay: LabelLayout) -> str:
     bars = "".join(f'<rect x="{x:.0f}" y="{lay.bar_top:.0f}" width="{w:.0f}" height="{lay.bar_height:.0f}"/>'
                    for x, w in lay.bars)
+    bars += "".join(f'<rect x="{x:.0f}" y="{y:.0f}" width="{w:.0f}" height="{h:.0f}"/>' for x, y, w, h in lay.rects)
     texts = []
     for t in lay.lines:
         fit = f' textLength="{t.fit_width:.0f}" lengthAdjust="spacingAndGlyphs"' if t.fit_width else ""
@@ -193,6 +265,8 @@ def _page_content(lay: LabelLayout) -> bytes:
     out = [b"%.10f 0 0 %.10f 0 0 cm" % (k, k), b"0 g"]
     for x, w in lay.bars:
         out.append(b"%d %d %d %d re" % (round(x), round(H - lay.bar_top - lay.bar_height), round(w), round(lay.bar_height)))
+    for x, y, w, h in lay.rects:
+        out.append(b"%d %d %d %d re" % (round(x), round(H - y - h), round(w), round(h)))
     out.append(b"f")
     for t in lay.lines:
         natural = text_width(t.text, t.size, t.bold)

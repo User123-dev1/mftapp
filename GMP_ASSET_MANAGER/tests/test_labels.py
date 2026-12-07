@@ -95,3 +95,52 @@ def test_label_api(api):
     assert loc.status_code == 200 and b"/MediaBox [0 0 216.00 72.00]" in loc.content
     opts = api.ok("tech1", "get", "/api/labels/options")
     assert opts["default_size"] == "2x1" and opts["default_dpi"] == 300 and 300 in opts["dpi"]
+
+
+# ---- QR labels: phone cameras; number only on the label, details in the linked record ----------
+
+def test_qr_label_layout_and_decode():
+    url = "HTTPS://ASSETS-ABELZETACO.MSAPPPROXY.NET/A/ABZ-000001"
+    lay = L.layout_qr_label(url, "ABZ-000001", size="2x1", dpi=300)
+    assert [t.text for t in lay.lines] == ["ABZ-000001"]              # only the asset number is printed
+    assert lay.module_dots >= 8 and all(float(v).is_integer() for r in lay.rects for v in r)
+    xs = [x for x, _, _, _ in lay.rects]
+    assert min(xs) >= 4 * lay.module_dots - 15 and lay.lines[0].x > max(x + w for x, _, w, _ in lay.rects)
+    zxing = pytest.importorskip("zxingcpp")
+    Image = pytest.importorskip("PIL.Image")
+    img = Image.new("L", (int(lay.width), int(lay.height)), 255)
+    for x, y, w, h in lay.rects:
+        img.paste(0, (int(x), int(y), int(x + w), int(y + h)))
+    assert [r.text for r in zxing.read_barcodes(img)] == [url]
+
+
+def test_qr_too_small_is_refused():
+    with pytest.raises(ValueError, match="doesn't fit"):
+        L.layout_qr_label("x" * 1500, "A1", size="2x1", dpi=203)
+
+
+def test_label_styles_and_asset_link(api, app):
+    api.ok("admin", "post", "/api/locations", status=201, json={"code": "WS-1", "name": "Workshop"})
+    tag = api.ok("tech1", "post", "/api/assets", status=201, json=PUMP)["asset_tag"]
+
+    qr_svg = api.ok("tech1", "get", f"/api/assets/{tag}/label.svg")          # default style: QR
+    assert tag in qr_svg and "Workshop" not in qr_svg and "pump" not in qr_svg.lower()
+    bar_svg = api.ok("tech1", "get", f"/api/assets/{tag}/label.svg?style=code128")
+    assert tag in bar_svg and qr_svg != bar_svg and "Workshop" not in bar_svg
+    assert api.call("tech1", "get", f"/api/assets/{tag}/label.svg?style=braille").status_code == 422
+    opts = api.ok("tech1", "get", "/api/labels/options")
+    assert opts["styles"] == ["qr", "code128"] and opts["default_style"] == "qr"
+
+    # The QR's link opens the app on the asset; it is just a redirect (sign-in happens in the app).
+    for path in (f"/A/{tag}", f"/a/{tag.lower()}"):
+        r = api.client.get(path, follow_redirects=False)
+        assert r.status_code == 302 and r.headers["location"] == f"/#asset={tag}"
+    assert api.client.get("/A/..%2Fetc", follow_redirects=False).status_code == 404
+
+    # Scanning the QR inside the app finds the asset too
+    link = app.state.service.asset_link(tag) if hasattr(app.state, "service") else f"HTTPS://X/A/{tag}"
+    scan = api.ok("tech1", "post", "/api/scan", json={"data": link})
+    assert scan["match_type"] == "asset" and scan["asset"]["asset_tag"] == tag
+
+    loc = api.ok("tech1", "get", "/api/locations/WS-1/label.svg")            # location QR holds the code
+    assert "WS-1" in loc
