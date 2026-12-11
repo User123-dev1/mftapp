@@ -68,6 +68,11 @@ EXTERNAL_LINKS = [
         "category": "Quality", "icon": "thermostat", "color": "#0f766e", "owner": "QA / Facilities",
     },
     {
+        "id": "zenqms", "url": "https://app.zenqms.com/dashboard.aspx#/", "name": "ZenQMS",
+        "description": "Quality management: SOPs and document control, training, CAPA, deviations and change control.",
+        "category": "Quality", "icon": "verified", "color": "#4f46e5", "owner": "QA",
+    },
+    {
         # The app's own address, not a copied sign-in link: those carry one-time state/PKCE values.
         "id": "meraki", "url": "https://isc.masergy.com/dashboard", "name": "Meraki Dashboard (Masergy)",
         "description": "Network management through Masergy ISC: sites, firewalls, switches, Wi-Fi and SD-WAN.",
