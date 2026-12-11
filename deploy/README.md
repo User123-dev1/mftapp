@@ -227,7 +227,9 @@ are never committed.
 If it's hosted somewhere else (a SaaS or vendor system), add it to `EXTERNAL_LINKS` in `configure.py`
 instead: it appears on the portal as "External site", opens in a new tab, and gets no proxy site, port or
 health check here. `diagnose.py` reports whether the server can reach each one. Current links: Rees
-Environmental Monitoring (`https://thirteen.reescloud.net:11180/`) and MyADP (`https://my.adp.com/`).
+Environmental Monitoring (`https://thirteen.reescloud.net:11180/`), Meraki Dashboard via Masergy ISC
+(`https://isc.masergy.com/dashboard`) and MyADP (`https://my.adp.com/`). Use a system's own address, not a
+sign-in URL copied from the address bar (those contain one-time values and fail when reused).
 
 ## Notes for GMP / GxP use
 

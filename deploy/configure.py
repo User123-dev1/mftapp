@@ -68,6 +68,12 @@ EXTERNAL_LINKS = [
         "category": "Quality", "icon": "thermostat", "color": "#0f766e", "owner": "QA / Facilities",
     },
     {
+        # The app's own address, not a copied sign-in link: those carry one-time state/PKCE values.
+        "id": "meraki", "url": "https://isc.masergy.com/dashboard", "name": "Meraki Dashboard (Masergy)",
+        "description": "Network management through Masergy ISC: sites, firewalls, switches, Wi-Fi and SD-WAN.",
+        "category": "IT", "icon": "router", "color": "#00a8ff", "owner": "IT / Network",
+    },
+    {
         "id": "adp", "url": "https://my.adp.com/", "name": "MyADP",
         "description": "Pay statements, W-2s, time off and personal details (sign in with your ADP account).",
         "category": "HR", "icon": "payments", "color": "#d0271d", "owner": "HR",
