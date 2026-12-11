@@ -59,6 +59,21 @@ APPS = [
     },
 ]
 
+# Links to systems hosted elsewhere: shown on the portal (opening in a new tab), but no proxy site, port or
+# health check on this server. deploy/diagnose.py tests from the server whether each one answers.
+EXTERNAL_LINKS = [
+    {
+        "id": "rees-ems", "url": "https://thirteen.reescloud.net:11180/", "name": "Rees Environmental Monitoring",
+        "description": "Rees Scientific environmental monitoring: temperature, humidity and alarms for GMP areas.",
+        "category": "Quality", "icon": "thermostat", "color": "#0f766e", "owner": "QA / Facilities",
+    },
+    {
+        "id": "adp", "url": "https://my.adp.com/", "name": "MyADP",
+        "description": "Pay statements, W-2s, time off and personal details (sign in with your ADP account).",
+        "category": "HR", "icon": "payments", "color": "#d0271d", "owner": "HR",
+    },
+]
+
 REQUIRED_SECRETS = {
     "SD_SECRET_KEY": lambda: secrets.token_urlsafe(48),
     "SD_ADMIN_PASSWORD": lambda: strong_password(),
@@ -192,6 +207,9 @@ def apps_catalog(urls: dict, organization: str, support_email: str) -> dict:
             "health_url": f"http://{a['upstream']}{a['health']}",   # checked inside the Docker network
             "category": a["category"], "icon": a["icon"], "color": a["color"], "owner": a["owner"],
         })
+    for link in EXTERNAL_LINKS:
+        cards.append({k: link[k] for k in ("id", "name", "description", "url", "category", "icon", "color", "owner")}
+                     | {"external": True})
     return {"portal": {"title": f"{organization} App Portal", "organization": organization,
                        "support_email": support_email}, "apps": cards}
 

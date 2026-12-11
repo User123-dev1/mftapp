@@ -45,6 +45,8 @@ class AppEntry(BaseModel):
     icon: str = "apps"
     color: str = "#4f46e5"
     owner: str = ""
+    # A link to a site we don't host (e.g. a SaaS system): shown as "External site", never checked.
+    external: bool = False
 
 
 class PortalInfo(BaseModel):
@@ -60,7 +62,7 @@ class Catalog(BaseModel):
 
 class AppStatus(BaseModel):
     id: str
-    status: str  # "up" | "down"
+    status: str  # "up" | "down" | "external"
     http_status: Optional[int] = None
     latency_ms: Optional[int] = None
     checked_at: float
@@ -87,6 +89,8 @@ async def check_app(client: httpx.AsyncClient, app_entry: AppEntry) -> AppStatus
 
     Login redirects (3xx) and 401/403 still mean the app is running.
     """
+    if app_entry.external:
+        return AppStatus(id=app_entry.id, status="external", checked_at=time.time())
     target = app_entry.health_url or app_entry.url
     start = time.perf_counter()
     try:

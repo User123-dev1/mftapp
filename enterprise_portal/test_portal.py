@@ -83,3 +83,21 @@ def test_duplicate_ids_rejected(client, catalog_file):
     response = client.get("/api/apps")
     assert response.status_code == 500
     assert "Duplicate" in response.json()["detail"]
+
+
+def test_external_link_is_shown_but_never_checked(tmp_path, monkeypatch):
+    path = tmp_path / "apps.json"
+    path.write_text(json.dumps({"apps": [
+        {"id": "adp", "name": "MyADP", "url": "https://my.adp.com/", "external": True}]}))
+    monkeypatch.setattr(portal_server, "APPS_FILE", path)
+    portal_server._status_cache.clear()
+
+    def no_network(request):
+        raise AssertionError("external links must not be health-checked")
+
+    real_client = httpx.AsyncClient
+    monkeypatch.setattr(portal_server.httpx, "AsyncClient",
+                        lambda **kw: real_client(transport=httpx.MockTransport(no_network), **kw))
+    c = TestClient(portal_server.app)
+    assert c.get("/api/apps").json()["apps"][0]["external"] is True
+    assert c.get("/api/status?refresh=true").json()[0]["status"] == "external"

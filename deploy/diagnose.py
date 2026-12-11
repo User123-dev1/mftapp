@@ -14,6 +14,7 @@ import re
 import socket
 import ssl
 import subprocess
+import sys
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -190,5 +191,30 @@ def main():
           "\n  more than a couple of times in a row.")
 
 
+def external_links() -> None:
+    """Can this server reach each external portal link? (Users' browsers open them directly, so this is
+    only a hint - a site restricted to the office network can be fine for users yet refuse the server.)"""
+    sys.path.insert(0, str(HERE))
+    from configure import EXTERNAL_LINKS
+    if not EXTERNAL_LINKS:
+        return
+    print("\nExternal links on the portal (reached from this server):")
+    for link in EXTERNAL_LINKS:
+        parts = urllib.parse.urlsplit(link["url"])
+        results = []
+        for scheme in ("https", "http"):
+            url = urllib.parse.urlunsplit((scheme, parts.netloc, parts.path or "/", "", ""))
+            try:
+                req = urllib.request.Request(url, method="GET", headers={"User-Agent": "abelzeta-portal-check"})
+                code = urllib.request.build_opener(urllib.request.ProxyHandler({})).open(req, timeout=8).status
+            except urllib.error.HTTPError as e:
+                code = e.code
+            except Exception as e:  # noqa: BLE001
+                code = type(e).__name__
+            results.append(f"{scheme}: {code}")
+        print(f"  {link['name']:32} {link['url']:42} {', '.join(results)}")
+
+
 if __name__ == "__main__":
     main()
+    external_links()

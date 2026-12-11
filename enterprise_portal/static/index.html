@@ -216,6 +216,7 @@
     function statusLabel(id) {
       const s = state.status[id];
       if (!s) return ['', 'Checking...'];
+      if (s.status === 'external') return ['', 'External site'];
       return s.status === 'up' ? ['up', 'Online'] : ['down', 'Unreachable'];
     }
 

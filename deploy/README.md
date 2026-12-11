@@ -224,7 +224,10 @@ are never committed.
 3. Add an entry to `APPS` in `configure.py` (name, next free port e.g. 8448, subdomain, upstream, health path).
 4. Allow the new port in the security group, then run `install.sh`.
 
-If it's hosted somewhere else, only step 3 is needed (the portal just links to it).
+If it's hosted somewhere else (a SaaS or vendor system), add it to `EXTERNAL_LINKS` in `configure.py`
+instead: it appears on the portal as "External site", opens in a new tab, and gets no proxy site, port or
+health check here. `diagnose.py` reports whether the server can reach each one. Current links: Rees
+Environmental Monitoring (`https://thirteen.reescloud.net:11180/`) and MyADP (`https://my.adp.com/`).
 
 ## Notes for GMP / GxP use
 
