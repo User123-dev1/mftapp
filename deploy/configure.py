@@ -79,8 +79,11 @@ EXTERNAL_LINKS = [
         "category": "IT", "icon": "router", "color": "#00a8ff", "owner": "IT / Network",
     },
     {
-        "id": "adp", "url": "https://my.adp.com/", "name": "MyADP",
-        "description": "Pay statements, W-2s, time off and personal details (sign in with your ADP account).",
+        # ADP Workforce Now (not MyADP, which is a different ADP product and dashboard); opens on My Timecard.
+        "id": "adp",
+        "url": "https://workforcenow.adp.com/theme/unified.html#/Myself/MyselfTabTimecardsAttendanceSchCategoryTLMWebMyTimecard",
+        "name": "ADP Workforce Now",
+        "description": "Timecards and attendance, pay statements, time off and personal details (opens on My Timecard).",
         "category": "HR", "icon": "payments", "color": "#d0271d", "owner": "HR",
     },
 ]

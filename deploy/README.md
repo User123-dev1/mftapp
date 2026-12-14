@@ -229,7 +229,8 @@ instead: it appears on the portal as "External site", opens in a new tab, and ge
 health check here. `diagnose.py` reports whether the server can reach each one. Current links: Rees
 Environmental Monitoring (`https://thirteen.reescloud.net:11180/`), ZenQMS
 (`https://app.zenqms.com/dashboard.aspx#/`), Meraki Dashboard via Masergy ISC
-(`https://isc.masergy.com/dashboard`) and MyADP (`https://my.adp.com/`). Use a system's own address, not a
+(`https://isc.masergy.com/dashboard`) and ADP Workforce Now
+(`https://workforcenow.adp.com/theme/unified.html#/Myself/...MyTimecard`). Use a system's own address, not a
 sign-in URL copied from the address bar (those contain one-time values and fail when reused).
 
 ## Notes for GMP / GxP use
